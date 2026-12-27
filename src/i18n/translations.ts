@@ -350,7 +350,9 @@ export const UI_STRINGS = {
     pushEventAdd: 'زیادکردنی مامەڵەی نوێ',
     pushEventEdit: 'دەستکاری مامەڵە',
     pushEventDelete: 'سڕینەوەی مامەڵە',
-    noPermissionHint: 'دەسەڵاتی ئەم کردارەت نییە'
+    noPermissionHint: 'دەسەڵاتی ئەم کردارەت نییە',
+    lastActivityByLabel: 'دوا چالاکی:',
+    lastEditByLabel: 'دوا دەستکاری:'
   },
   en: {
     appName: 'My Debts',
@@ -575,7 +577,9 @@ export const UI_STRINGS = {
     pushEventAdd: 'New transaction added',
     pushEventEdit: 'Transaction edited',
     pushEventDelete: 'Transaction deleted',
-    noPermissionHint: 'Permission disabled by CEO'
+    noPermissionHint: 'Permission disabled by CEO',
+    lastActivityByLabel: 'Last activity:',
+    lastEditByLabel: 'Last edited by:'
   }
 } as const;
 

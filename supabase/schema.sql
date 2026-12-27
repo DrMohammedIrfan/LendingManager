@@ -18,7 +18,17 @@ alter table public.profiles enable row level security;
 create policy "profiles_select_self_or_coworker"
   on public.profiles for select
   to authenticated
-  using (true);
+  using (
+    user_id = auth.uid()
+    or exists (
+      select 1
+      from public.workspace_members me
+      join public.workspace_members other on other.workspace_id = me.workspace_id
+      where me.user_id = auth.uid()
+        and me.status = 'ACTIVE'
+        and other.user_id = profiles.user_id
+    )
+  );
 
 create policy "profiles_insert_self"
   on public.profiles for insert

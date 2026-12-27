@@ -105,6 +105,8 @@ export interface PersonWithSummary {
   isOverdue: boolean;
   isCreditLimitExceededIQD: boolean;
   isCreditLimitExceededUSD: boolean;
+  lastActivityByName?: string;
+  lastActivityWasEdit?: boolean;
 }
 
 export type TemplateScope = 'OVERALL_STATEMENT' | 'SINGLE_TX_RECEIPT';

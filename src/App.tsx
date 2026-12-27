@@ -831,6 +831,22 @@ const PersonCard: React.FC<{ s: PersonWithSummary; lang: LanguageCode; colorMode
                 : <>{t.lastUpdated}: <bdi dir="ltr">{lastDate}</bdi></>}
             </span>
           </p>
+          {s.lastActivityByName && (
+            <p className="text-[10.5px] leading-tight mt-1 flex items-center gap-1 truncate">
+              <span
+                className={
+                  s.lastActivityWasEdit
+                    ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                    : 'text-slate-400 dark:text-slate-500'
+                }
+              >
+                {s.lastActivityWasEdit ? t.lastEditByLabel : t.lastActivityByLabel}{' '}
+                <strong className="font-bold text-slate-600 dark:text-slate-300">
+                  {s.lastActivityByName}
+                </strong>
+              </span>
+            </p>
+          )}
         </div>
         <div className="flex flex-col items-end gap-1">
           {balances.length === 0 ? (

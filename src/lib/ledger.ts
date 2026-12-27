@@ -139,12 +139,24 @@ export function buildPersonSummary(
 
   let lastActivityAt = person.updatedAt || person.createdAt;
   let latestTxDueDate: string | undefined;
+  let lastActorTs = person.updatedAt || person.createdAt || 0;
+  let lastActivityByName = person.updatedByName || person.createdByName || undefined;
+  let lastActivityWasEdit = false;
 
   const sorted = sortTransactionsChronologically(personTxs);
   for (const tx of sorted) {
     const ts = new Date(tx.txDate).getTime() || tx.createdAt;
     if (ts > lastActivityAt) lastActivityAt = ts;
     if (tx.dueDate) latestTxDueDate = tx.dueDate;
+
+    const actorTs = tx.updatedAt || tx.createdAt || ts || 0;
+    const wasEdit = Boolean(tx.editCount && tx.editCount > 0);
+    const actorName = (wasEdit ? tx.updatedByName : tx.createdByName) || tx.updatedByName || tx.createdByName;
+    if (actorName && actorTs >= lastActorTs) {
+      lastActorTs = actorTs;
+      lastActivityByName = actorName;
+      lastActivityWasEdit = wasEdit;
+    }
   }
 
   const effectiveDueDate = person.dueDate || latestTxDueDate;
@@ -167,7 +179,9 @@ export function buildPersonSummary(
       person.creditLimitUSD &&
         person.creditLimitUSD > 0 &&
         Math.abs(usd.netBalance) > person.creditLimitUSD
-    )
+    ),
+    lastActivityByName,
+    lastActivityWasEdit
   };
 }
 

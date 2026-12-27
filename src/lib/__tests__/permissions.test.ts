@@ -49,7 +49,7 @@ describe('v2 Permissions, Phone Auth & Diff Engine', () => {
   it('enforces granular CEO toggles on active Accountant & Viewer', () => {
     const acc = makeMember({ role: 'ACCOUNTANT', ...ROLE_PRESETS.ACCOUNTANT });
     expect(canMember(acc, 'canAddTransaction')).toBe(true);
-    expect(canMember(acc, 'canEditTransaction')).toBe(true);
+    expect(canMember(acc, 'canEditTransaction')).toBe(false);
     expect(canMember(acc, 'canDeleteTransaction')).toBe(false);
 
     const viewer = makeMember({ role: 'VIEWER', ...ROLE_PRESETS.VIEWER });

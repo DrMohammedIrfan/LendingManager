@@ -24,7 +24,7 @@ export const ROLE_PRESETS: Record<MemberRole, MemberPermissions> = {
   },
   ACCOUNTANT: {
     canAddTransaction: true,
-    canEditTransaction: true,
+    canEditTransaction: false,
     canDeleteTransaction: false,
     canAddEditPerson: true,
     canDeletePerson: false,
