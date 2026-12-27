@@ -13,8 +13,14 @@ import {
   X,
   Wallet,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Cloud,
+  Users,
+  History,
+  Clock,
+  ShieldAlert
 } from 'lucide-react';
+import type { User } from '@supabase/supabase-js';
 import {
   db,
   ensureInitialized,
@@ -24,12 +30,43 @@ import {
   seedSampleData,
   DEFAULT_SETTINGS
 } from './db/database';
-import type { AppSettings, CurrencyCode, LanguageCode, PersonWithSummary, ColorSemanticMode } from './types';
+import type {
+  AppSettings,
+  AuditLogEntry,
+  CurrencyCode,
+  DebtTransaction,
+  LanguageCode,
+  Person,
+  PersonWithSummary,
+  ColorSemanticMode,
+  WorkspaceInvite,
+  WorkspaceMember
+} from './types';
 import { UI_STRINGS } from './i18n/translations';
 import { buildPersonSummary, computeGlobalTotals, formatMoney, toLocalDateString } from './lib/ledger';
 import { formatPhoneDisplay, toAsciiDigits } from './lib/phone';
+import { canMember } from './lib/permissions';
+import {
+  cloudDeletePerson,
+  cloudMergePersons,
+  cloudRecordTransaction,
+  cloudRestoreTransaction,
+  cloudSettlePerson,
+  cloudSoftDeleteTransaction,
+  cloudUpdatePerson,
+  cloudUpdateTransaction,
+  fetchWorkspaceData,
+  getCloudConfig,
+  getCurrentUser,
+  listMyMemberships,
+  setActiveWorkspaceId,
+  subscribeWorkspaceRealtime
+} from './lib/cloudStore';
 import { AddTransactionSheet } from './components/AddTransactionSheet';
 import { PersonDetailScreen } from './components/PersonDetailScreen';
+import { CloudAuthSheet } from './components/CloudAuthSheet';
+import { TeamPermissionsSheet } from './components/TeamPermissionsSheet';
+import { AuditLogSheet } from './components/AuditLogSheet';
 import { Avatar, Sheet } from './components/Sheet';
 import { WhatsAppIcon, getBalanceSemantics } from './components/Icons';
 import { openWhatsApp } from './components/ShareSheets';
@@ -85,6 +122,20 @@ export default function App() {
   const [addState, setAddState] = useState<{ personId?: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showOverdue, setShowOverdue] = useState(false);
+  const [showCloudAuth, setShowCloudAuth] = useState(false);
+  const [showTeam, setShowTeam] = useState(false);
+  const [showAuditLog, setShowAuditLog] = useState(false);
+  const [initialInviteCode, setInitialInviteCode] = useState<string | undefined>();
+
+  // v2 Cloud state
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [memberships, setMemberships] = useState<WorkspaceMember[]>([]);
+  const [cloudPersons, setCloudPersons] = useState<Person[]>([]);
+  const [cloudTxs, setCloudTxs] = useState<DebtTransaction[]>([]);
+  const [cloudMembers, setCloudMembers] = useState<WorkspaceMember[]>([]);
+  const [cloudInvites, setCloudInvites] = useState<WorkspaceInvite[]>([]);
+  const [cloudAuditLogs, setCloudAuditLogs] = useState<AuditLogEntry[]>([]);
+
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<SortKey>('recent');
   const [sortAsc, setSortAsc] = useState(false);
@@ -95,22 +146,94 @@ export default function App() {
     setCurrencyView(settings.primaryCurrency);
   }, [settings.primaryCurrency]);
 
+  const activeCfg = getCloudConfig();
+  const activeMember = useMemo(() => {
+    if (!cloudUser || !activeCfg?.activeWorkspaceId) return null;
+    return memberships.find((m) => m.workspaceId === activeCfg.activeWorkspaceId) || null;
+  }, [cloudUser, activeCfg?.activeWorkspaceId, memberships]);
+
+  const isCloudMode = Boolean(cloudUser && activeMember);
+  const isCeo = activeMember?.role === 'CEO' && activeMember.status === 'ACTIVE';
+
+  const refreshCloudSession = async () => {
+    const cfg = getCloudConfig();
+    if (!cfg) {
+      setCloudUser(null);
+      setMemberships([]);
+      return;
+    }
+    const u = await getCurrentUser();
+    setCloudUser(u);
+    if (!u) {
+      setMemberships([]);
+      return;
+    }
+    const ms = await listMyMemberships();
+    setMemberships(ms);
+    // Auto-select first workspace if none selected yet
+    if (!cfg.activeWorkspaceId && ms.length > 0) {
+      setActiveWorkspaceId(ms[0].workspaceId);
+    }
+  };
+
+  const refreshCloudWorkspaceData = async () => {
+    if (!activeMember || activeMember.status !== 'ACTIVE') return;
+    const snap = await fetchWorkspaceData(activeMember.workspaceId, {
+      isCeo: activeMember.role === 'CEO',
+      canViewAudit: canMember(activeMember, 'canViewAuditLog')
+    });
+    setCloudPersons(snap.persons);
+    setCloudTxs(snap.transactions);
+    setCloudMembers(snap.members);
+    setCloudInvites(snap.invites);
+    setCloudAuditLogs(snap.auditLogs);
+  };
+
+  useEffect(() => {
+    refreshCloudSession().catch(() => {});
+    const params = new URLSearchParams(window.location.search);
+    const inv = params.get('invite');
+    const personParam = params.get('person');
+    const openParam = params.get('open');
+    if (inv) {
+      setInitialInviteCode(inv.toUpperCase());
+      setShowCloudAuth(true);
+    }
+    if (personParam) setOpenPersonId(personParam);
+    if (openParam === 'team') setShowTeam(true);
+  }, []);
+
+  useEffect(() => {
+    if (!activeMember || activeMember.status !== 'ACTIVE') return;
+    refreshCloudWorkspaceData().catch(() => {});
+    return subscribeWorkspaceRealtime(activeMember.workspaceId, () => {
+      refreshCloudWorkspaceData().catch(() => {});
+    });
+  }, [activeMember?.workspaceId, activeMember?.status, activeMember?.role]);
+
+  const effectivePersons = isCloudMode ? cloudPersons : persons;
+  const effectiveTransactions = isCloudMode ? cloudTxs : transactions;
+  const activeTransactions = useMemo(
+    () => (effectiveTransactions || []).filter((tx) => !tx.deletedAt),
+    [effectiveTransactions]
+  );
+
   const showToast = (m: string) => {
     setToast(m);
     setTimeout(() => setToast(''), 2200);
   };
 
   const summaries: PersonWithSummary[] = useMemo(() => {
-    if (!persons || !transactions) return [];
-    const byPerson = new Map<string, typeof transactions>();
-    for (const tx of transactions) {
+    if (!effectivePersons || !activeTransactions) return [];
+    const byPerson = new Map<string, typeof activeTransactions>();
+    for (const tx of activeTransactions) {
       const arr = byPerson.get(tx.personId) || [];
       arr.push(tx);
       byPerson.set(tx.personId, arr);
     }
     const today = toLocalDateString();
-    return persons.map((p) => buildPersonSummary(p, byPerson.get(p.id) || [], today));
-  }, [persons, transactions]);
+    return effectivePersons.map((p) => buildPersonSummary(p, byPerson.get(p.id) || [], today));
+  }, [effectivePersons, activeTransactions]);
 
   const hasUSD = summaries.some((s) => s.usd.transactionCount > 0);
   const totals = computeGlobalTotals(summaries, currencyView);
@@ -137,7 +260,7 @@ export default function App() {
     });
     if (q) {
       const notesByPerson = new Map<string, string>();
-      for (const tx of transactions || []) {
+      for (const tx of activeTransactions || []) {
         notesByPerson.set(tx.personId, (notesByPerson.get(tx.personId) || '') + ' ' + tx.note.toLowerCase());
       }
       rows = rows.filter((s) => {
@@ -187,6 +310,56 @@ export default function App() {
   }
 
   const openSummary = openPersonId ? summaries.find((s) => s.person.id === openPersonId) : undefined;
+  const pendingStaffCount = cloudMembers.filter((m) => m.status === 'PENDING').length;
+
+  if (isCloudMode && activeMember && activeMember.status !== 'ACTIVE') {
+    return (
+      <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 flex items-center justify-center p-6 text-center">
+        <div className="max-w-sm w-full rounded-3xl bg-white dark:bg-slate-900 p-6 shadow-xl border border-slate-200 dark:border-slate-800 space-y-4">
+          {activeMember.status === 'PENDING' ? (
+            <>
+              <Clock className="w-12 h-12 text-amber-500 mx-auto" aria-hidden="true" />
+              <h1 className="text-xl font-extrabold">{t.pendingApprovalTitle}</h1>
+              <p className="text-sm text-slate-500">{t.pendingApprovalDesc}</p>
+            </>
+          ) : (
+            <>
+              <ShieldAlert className="w-12 h-12 text-rose-500 mx-auto" aria-hidden="true" />
+              <h1 className="text-xl font-extrabold">{t.suspendedTitle}</h1>
+              <p className="text-sm text-slate-500">{t.suspendedDesc}</p>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => refreshCloudSession()}
+            className="w-full min-h-12 rounded-2xl bg-blue-600 text-white font-bold cursor-pointer"
+          >
+            {lang === 'ckb' ? 'پشکنینەوە' : 'Check Status'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCloudAuth(true)}
+            className="w-full min-h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold cursor-pointer"
+          >
+            {t.cloudServerTitle}
+          </button>
+        </div>
+        {showCloudAuth && (
+          <CloudAuthSheet
+            lang={lang}
+            user={cloudUser}
+            memberships={memberships}
+            activeWorkspaceId={activeMember.workspaceId}
+            initialInviteCode={initialInviteCode}
+            onClose={() => setShowCloudAuth(false)}
+            onAuthChanged={refreshCloudSession}
+            onSwitchToLocal={() => refreshCloudSession()}
+            onToast={showToast}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -195,8 +368,71 @@ export default function App() {
           lang={lang}
           colorMode={colorMode}
           summary={openSummary}
-          transactions={transactions.filter((tx) => tx.personId === openSummary.person.id)}
+          transactions={(effectiveTransactions || []).filter((tx) => tx.personId === openSummary.person.id)}
           allSummaries={summaries}
+          currentMember={activeMember}
+          auditLogs={cloudAuditLogs}
+          onCloudSettle={
+            isCloudMode && activeMember
+              ? async (pid, cur) => {
+                  await cloudSettlePerson(
+                    activeMember.workspaceId,
+                    pid,
+                    (effectiveTransactions || []).filter((tx) => tx.personId === pid),
+                    cur
+                  );
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudUpdateTx={
+            isCloudMode
+              ? async (txId, patch) => {
+                  await cloudUpdateTransaction(txId, patch);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudDeleteTx={
+            isCloudMode
+              ? async (txId) => {
+                  await cloudSoftDeleteTransaction(txId);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudRestoreTx={
+            isCloudMode
+              ? async (txId) => {
+                  await cloudRestoreTransaction(txId);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudUpdatePerson={
+            isCloudMode
+              ? async (pid, patch) => {
+                  await cloudUpdatePerson(pid, patch);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudMergePerson={
+            isCloudMode
+              ? async (src, tgt) => {
+                  await cloudMergePersons(src, tgt);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
+          onCloudDeletePerson={
+            isCloudMode
+              ? async (pid) => {
+                  await cloudDeletePerson(pid);
+                  await refreshCloudWorkspaceData();
+                }
+              : undefined
+          }
           onBack={() => setOpenPersonId(null)}
           onAdd={() => setAddState({ personId: openSummary.person.id })}
           onToast={showToast}
@@ -206,14 +442,45 @@ export default function App() {
           {/* ---------- Header ---------- */}
           <header className="relative bg-gradient-to-br from-blue-800 via-blue-700 to-blue-600 text-white pt-safe px-4 pb-20 rounded-b-[2rem] shadow-md">
             <div className="flex items-center justify-between max-w-2xl mx-auto">
-              <div className="flex items-center gap-2">
-                <Wallet className="w-6 h-6" aria-hidden="true" />
-                <div>
-                  <h1 className="text-xl font-extrabold leading-tight">{t.appName}</h1>
-                  <p className="text-xs text-white/75">{t.appSubtitle}</p>
+              <div className="flex items-center gap-2 min-w-0">
+                <Wallet className="w-6 h-6 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h1 className="text-xl font-extrabold leading-tight truncate">
+                    {isCloudMode && activeMember?.workspace ? activeMember.workspace.name : t.appName}
+                  </h1>
+                  <p className="text-xs text-white/75 truncate">
+                    {isCloudMode && activeMember
+                      ? `${activeMember.displayName} · ${activeMember.role === 'CEO' ? t.roleCeo : activeMember.role === 'ACCOUNTANT' ? t.roleAccountant : activeMember.role === 'VIEWER' ? t.roleViewer : t.roleStaff}`
+                      : t.appSubtitle}
+                  </p>
                 </div>
               </div>
-              <div className="flex items-center">
+              <div className="flex items-center shrink-0">
+                {isCeo && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTeam(true)}
+                    aria-label={t.teamPermissionsTitle}
+                    className="relative min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                  >
+                    <Users className="w-5 h-5" />
+                    {pendingStaffCount > 0 && (
+                      <span className="absolute top-1 end-1 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-900 text-[11px] font-bold flex items-center justify-center tabular-nums">
+                        {pendingStaffCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                {isCloudMode && canMember(activeMember, 'canViewAuditLog') && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAuditLog(true)}
+                    aria-label={t.auditLogTitle}
+                    className="min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                  >
+                    <History className="w-5 h-5" />
+                  </button>
+                )}
                 <button type="button" onClick={() => setShowOverdue(true)} aria-label={`${t.overdueModalTitle} (${overdueList.length})`} className="relative min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-white/15 cursor-pointer">
                   <BellRing className="w-5 h-5" />
                   {overdueList.length > 0 && (
@@ -357,9 +624,11 @@ export default function App() {
             )}
           </main>
 
-          <button type="button" onClick={() => setAddState({})} className="fixed bottom-safe-fab start-1/2 -translate-x-1/2 rtl:translate-x-1/2 z-30 min-h-14 px-6 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold shadow-xl shadow-blue-600/30 flex items-center gap-2 cursor-pointer">
-            <Plus className="w-6 h-6" aria-hidden="true" /> {t.addTransactionBtn}
-          </button>
+          {canMember(activeMember, 'canAddTransaction') && (
+            <button type="button" onClick={() => setAddState({})} className="fixed bottom-safe-fab start-1/2 -translate-x-1/2 rtl:translate-x-1/2 z-30 min-h-14 px-6 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold shadow-xl shadow-blue-600/30 flex items-center gap-2 cursor-pointer">
+              <Plus className="w-6 h-6" aria-hidden="true" /> {t.addTransactionBtn}
+            </button>
+          )}
         </div>
       )}
 
@@ -370,6 +639,20 @@ export default function App() {
           summaries={summaries}
           defaultCurrency={settings.primaryCurrency}
           presetPersonId={addState.personId}
+          canAddNewPerson={canMember(activeMember, 'canAddEditPerson')}
+          onRecordEntry={
+            isCloudMode && activeMember
+              ? async (input) => {
+                  const res = await cloudRecordTransaction(
+                    activeMember.workspaceId,
+                    effectivePersons || [],
+                    input
+                  );
+                  await refreshCloudWorkspaceData();
+                  return res;
+                }
+              : undefined
+          }
           onClose={() => setAddState(null)}
           onSaved={(pid, matched) => {
             setAddState(null);
@@ -394,7 +677,62 @@ export default function App() {
         </Sheet>
       )}
 
-      {showSettings && <SettingsSheet lang={lang} settings={settings} onClose={() => setShowSettings(false)} onToast={showToast} />}
+      {showSettings && (
+        <SettingsSheet
+          lang={lang}
+          settings={settings}
+          isCloudMode={isCloudMode}
+          workspaceName={activeMember?.workspace?.name}
+          canExport={canMember(activeMember, 'canExportBackup')}
+          onOpenCloud={() => {
+            setShowSettings(false);
+            setShowCloudAuth(true);
+          }}
+          onClose={() => setShowSettings(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {showCloudAuth && (
+        <CloudAuthSheet
+          lang={lang}
+          user={cloudUser}
+          memberships={memberships}
+          activeWorkspaceId={activeMember?.workspaceId}
+          initialInviteCode={initialInviteCode}
+          onClose={() => setShowCloudAuth(false)}
+          onAuthChanged={refreshCloudSession}
+          onSwitchToLocal={() => refreshCloudSession()}
+          onToast={showToast}
+        />
+      )}
+
+      {showTeam && isCeo && activeMember && (
+        <TeamPermissionsSheet
+          lang={lang}
+          workspaceId={activeMember.workspaceId}
+          workspaceName={activeMember.workspace?.name || t.appName}
+          members={cloudMembers}
+          invites={cloudInvites}
+          onClose={() => setShowTeam(false)}
+          onRefresh={refreshCloudWorkspaceData}
+          onToast={showToast}
+        />
+      )}
+
+      {showAuditLog && activeMember && (
+        <AuditLogSheet
+          lang={lang}
+          workspaceId={activeMember.workspaceId}
+          userId={activeMember.userId}
+          isCeo={isCeo}
+          logs={cloudAuditLogs}
+          members={cloudMembers}
+          onClose={() => setShowAuditLog(false)}
+          onOpenPerson={(pid) => setOpenPersonId(pid)}
+          onToast={showToast}
+        />
+      )}
 
       {toast && (
         <div role="status" aria-live="polite" className="fixed top-[max(1rem,env(safe-area-inset-top))] inset-x-0 z-[80] flex justify-center pointer-events-none">
@@ -471,7 +809,16 @@ const PersonCard: React.FC<{ s: PersonWithSummary; lang: LanguageCode; colorMode
 
 /* ------------------------------------------------------------------ */
 
-const SettingsSheet: React.FC<{ lang: LanguageCode; settings: AppSettings; onClose: () => void; onToast: (m: string) => void }> = ({ lang, settings, onClose, onToast }) => {
+const SettingsSheet: React.FC<{
+  lang: LanguageCode;
+  settings: AppSettings;
+  isCloudMode: boolean;
+  workspaceName?: string;
+  canExport: boolean;
+  onOpenCloud: () => void;
+  onClose: () => void;
+  onToast: (m: string) => void;
+}> = ({ lang, settings, isCloudMode, workspaceName, canExport, onOpenCloud, onClose, onToast }) => {
   const t = UI_STRINGS[lang];
   const fileRef = useRef<HTMLInputElement>(null);
   const [pinDraft, setPinDraft] = useState('');
@@ -506,6 +853,27 @@ const SettingsSheet: React.FC<{ lang: LanguageCode; settings: AppSettings; onClo
 
   return (
     <Sheet title={t.settingsTitle} onClose={onClose} closeLabel={t.cancelBtn}>
+      <section className="rounded-2xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/30 p-3.5 mb-4">
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-bold text-sm flex items-center gap-2">
+            <Cloud className="w-5 h-5 text-indigo-600" aria-hidden="true" />
+            {t.cloudServerTitle}
+          </p>
+          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${isCloudMode ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
+            {isCloudMode ? (workspaceName || t.cloudModeOnlineBadge) : t.cloudModeLocalBadge}
+          </span>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{t.cloudSetupDesc}</p>
+        <button
+          type="button"
+          onClick={onOpenCloud}
+          className="mt-2.5 w-full min-h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold cursor-pointer"
+        >
+          {t.cloudServerTitle}
+        </button>
+      </section>
+
+      {canExport && (
       <section className="rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900 p-3.5 mb-5">
         <p className="font-bold flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-blue-600" aria-hidden="true" /> {t.backupSectionTitle}</p>
         <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{t.backupSectionDesc}</p>
@@ -519,6 +887,7 @@ const SettingsSheet: React.FC<{ lang: LanguageCode; settings: AppSettings; onClo
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={onImport} />
         </div>
       </section>
+      )}
 
       <Row label={t.languageLabel}>
         <div className="flex gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">

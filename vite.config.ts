@@ -9,12 +9,15 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'],
       manifest: {
         name: 'قەرزەکانم — Lending Manager',
         short_name: 'قەرزەکانم',
-        description: 'بەڕێوەبردنی قەرز پێدان و قەرز وەرگرتن بە شێوەی ئۆفلاین',
+        description: 'بەڕێوەبردنی قەرز پێدان و قەرز وەرگرتن بە شێوەی ئۆفلاین و هاوبەش',
         theme_color: '#1d4ed8',
         background_color: '#f8fafc',
         display: 'standalone',
@@ -38,7 +41,7 @@ export default defineConfig({
           }
         ]
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024
       }

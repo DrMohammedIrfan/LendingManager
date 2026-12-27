@@ -30,6 +30,10 @@ export interface Person {
   isArchived: boolean;
   createdAt: number;
   updatedAt: number;
+  createdByUserId?: string;
+  createdByName?: string;
+  updatedByUserId?: string;
+  updatedByName?: string;
 }
 
 export interface DebtTransaction {
@@ -49,6 +53,15 @@ export interface DebtTransaction {
   /** Optional compressed base64 JPEG/WebP receipt image */
   receiptImage?: string;
   createdAt: number;
+  updatedAt?: number;
+  createdByUserId?: string;
+  createdByName?: string;
+  updatedByUserId?: string;
+  updatedByName?: string;
+  editCount?: number;
+  deletedAt?: string | null;
+  deletedByUserId?: string | null;
+  deletedByName?: string | null;
 }
 
 export interface EnrichedTransaction extends DebtTransaction {
@@ -128,3 +141,91 @@ export const TRANSACTION_PALETTE: string[] = [
 export const AVATAR_COLORS: string[] = [
   '#2563EB', '#059669', '#7C3AED', '#DB2777', '#EA580C', '#0891B2', '#4F46E5', '#0D9488'
 ];
+
+// ============================================================================
+// v2 Multi-Account Company Workspaces, Permissions, Audit Logs & Web Push
+// ============================================================================
+
+export type MemberRole = 'CEO' | 'ACCOUNTANT' | 'STAFF' | 'VIEWER';
+export type MemberStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REJECTED';
+
+export interface MemberPermissions {
+  canAddTransaction: boolean;
+  canEditTransaction: boolean;
+  canDeleteTransaction: boolean;
+  canAddEditPerson: boolean;
+  canDeletePerson: boolean;
+  canSettleBalance: boolean;
+  canExportBackup: boolean;
+  canViewAuditLog: boolean;
+}
+
+export type PermissionKey = keyof MemberPermissions;
+
+export interface Workspace {
+  id: string;
+  name: string;
+  ownerUserId: string;
+  primaryCurrency: CurrencyCode;
+  createdAt: string;
+}
+
+export interface WorkspaceMember extends MemberPermissions {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  displayName: string;
+  phoneNormalized: string;
+  role: MemberRole;
+  status: MemberStatus;
+  invitedViaCode?: string;
+  createdAt: string;
+  updatedAt: string;
+  workspace?: Workspace;
+}
+
+export interface WorkspaceInvite {
+  code: string;
+  workspaceId: string;
+  label: string;
+  targetPhoneNormalized: string;
+  presetRole: Exclude<MemberRole, 'CEO'>;
+  presetPermissions: Partial<MemberPermissions>;
+  expiresAt: string;
+  usedByUserId?: string | null;
+  usedAt?: string | null;
+  isRevoked: boolean;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  workspaceId: string;
+  actorUserId?: string | null;
+  actorName: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityId?: string | null;
+  personId?: string | null;
+  personName: string;
+  beforeData?: Record<string, unknown> | null;
+  afterData?: Record<string, unknown> | null;
+  summaryText: string;
+  createdAt: string;
+}
+
+export interface CloudConfig {
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  vapidPublicKey?: string;
+  activeWorkspaceId?: string;
+}
+
+export interface PushPreferences {
+  notifyJoinRequest: boolean;
+  notifyAdd: boolean;
+  notifyEdit: boolean;
+  notifyDelete: boolean;
+}
+

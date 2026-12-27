@@ -14,15 +14,21 @@ import {
   Pencil,
   Trash2,
   AlertTriangle,
-  Palette
+  Palette,
+  RotateCcw,
+  History
 } from 'lucide-react';
 import type {
+  AuditLogEntry,
   ColorSemanticMode,
   CurrencyCode,
   DebtTransaction,
   EnrichedTransaction,
   LanguageCode,
-  PersonWithSummary
+  Person,
+  PersonWithSummary,
+  TransactionType,
+  WorkspaceMember
 } from '../types';
 import { TRANSACTION_PALETTE } from '../types';
 import { UI_STRINGS, getTxTypeLabel } from '../i18n/translations';
@@ -33,10 +39,12 @@ import {
   toLocalDateString
 } from '../lib/ledger';
 import { formatPhoneDisplay, normalizePhone, findPersonByPhone } from '../lib/phone';
+import { canMember } from '../lib/permissions';
 import { db, mergePersonRecords, settlePersonBalance } from '../db/database';
 import { Avatar, Sheet } from './Sheet';
 import { WhatsAppIcon, getBalanceSemantics } from './Icons';
 import { PrintSheet, ShareSheet, TemplateStudioSheet, openWhatsApp } from './ShareSheets';
+import { AuditLogSheet } from './AuditLogSheet';
 import { interpolateOverallStatement, DEFAULT_OVERALL_TEMPLATE_CKB } from '../i18n/translations';
 
 interface Props {
@@ -45,6 +53,15 @@ interface Props {
   summary: PersonWithSummary;
   transactions: DebtTransaction[];
   allSummaries: PersonWithSummary[];
+  currentMember?: WorkspaceMember | null;
+  auditLogs?: AuditLogEntry[];
+  onCloudSettle?: (personId: string, currency: CurrencyCode) => Promise<void>;
+  onCloudUpdateTx?: (txId: string, patch: Partial<{ amount: number; note: string; type: TransactionType; txDate: string; colorTag: string | null }>) => Promise<void>;
+  onCloudDeleteTx?: (txId: string) => Promise<void>;
+  onCloudRestoreTx?: (txId: string) => Promise<void>;
+  onCloudUpdatePerson?: (personId: string, patch: Partial<{ displayName: string; nameAliases: string[]; phone1Normalized: string; phone2Normalized: string; creditLimitIQD: number | null; dueDate: string | null }>) => Promise<void>;
+  onCloudMergePerson?: (source: Person, target: Person) => Promise<void>;
+  onCloudDeletePerson?: (personId: string) => Promise<void>;
   onBack: () => void;
   onAdd: () => void;
   onToast: (m: string) => void;
@@ -56,6 +73,15 @@ export const PersonDetailScreen: React.FC<Props> = ({
   summary,
   transactions,
   allSummaries,
+  currentMember,
+  auditLogs = [],
+  onCloudSettle,
+  onCloudUpdateTx,
+  onCloudDeleteTx,
+  onCloudRestoreTx,
+  onCloudUpdatePerson,
+  onCloudMergePerson,
+  onCloudDeletePerson,
   onBack,
   onAdd,
   onToast
@@ -63,6 +89,16 @@ export const PersonDetailScreen: React.FC<Props> = ({
   const t = UI_STRINGS[lang];
   const { person } = summary;
   const BackIcon = lang === 'ckb' ? ChevronRight : ChevronLeft;
+
+  const isCeo = !currentMember || currentMember.role === 'CEO';
+  const canAddTx = canMember(currentMember, 'canAddTransaction');
+  const canEditTx = canMember(currentMember, 'canEditTransaction');
+  const canDeleteTx = canMember(currentMember, 'canDeleteTransaction');
+  const canSettle = canMember(currentMember, 'canSettleBalance');
+  const canManagePerson = canMember(currentMember, 'canAddEditPerson');
+  const canDeletePerson = canMember(currentMember, 'canDeletePerson');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [historyTxId, setHistoryTxId] = useState<string | null>(null);
 
   const usedCurrencies: CurrencyCode[] = (['IQD', 'USD'] as CurrencyCode[]).filter(
     (c) => (c === 'IQD' ? summary.iqd : summary.usd).transactionCount > 0
@@ -82,7 +118,9 @@ export const PersonDetailScreen: React.FC<Props> = ({
   const [editTx, setEditTx] = useState<EnrichedTransaction | null>(null);
   const [printData, setPrintData] = useState<{ rows: EnrichedTransaction[]; format: 'detailed' | 'compact'; from: string; to: string } | null>(null);
 
-  const enriched = useMemo(() => enrichTransactionsWithRunningBalance(transactions), [transactions]);
+  const activeTxs = useMemo(() => transactions.filter((tx) => !tx.deletedAt), [transactions]);
+  const deletedTxs = useMemo(() => transactions.filter((tx) => Boolean(tx.deletedAt)), [transactions]);
+  const enriched = useMemo(() => enrichTransactionsWithRunningBalance(activeTxs), [activeTxs]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     let rows = enriched.filter((e) => e.currency === currency);
@@ -116,19 +154,28 @@ export const PersonDetailScreen: React.FC<Props> = ({
   };
 
   const doSettle = async () => {
-    await settlePersonBalance(person.id, currency);
+    if (onCloudSettle) await onCloudSettle(person.id, currency);
+    else await settlePersonBalance(person.id, currency);
     setConfirmSettle(false);
     onToast(t.settledBadge);
   };
 
   const deleteTx = async (tx: EnrichedTransaction) => {
     if (!window.confirm(t.deleteTxConfirm)) return;
-    await db.transactions.delete(tx.id);
-    await db.persons.update(person.id, { updatedAt: Date.now() });
+    if (onCloudDeleteTx) {
+      await onCloudDeleteTx(tx.id);
+    } else {
+      await db.transactions.delete(tx.id);
+      await db.persons.update(person.id, { updatedAt: Date.now() });
+    }
   };
 
   const setTxColor = async (tx: EnrichedTransaction, color?: string) => {
-    await db.transactions.update(tx.id, { colorTag: color });
+    if (onCloudUpdateTx) {
+      await onCloudUpdateTx(tx.id, { colorTag: color ?? null });
+    } else {
+      await db.transactions.update(tx.id, { colorTag: color });
+    }
   };
 
   const handlePrint = (opts: { from: string; to: string; format: 'detailed' | 'compact' }) => {
@@ -180,9 +227,11 @@ export const PersonDetailScreen: React.FC<Props> = ({
           <button type="button" onClick={() => setShowTemplates(true)} aria-label={t.templateStudioTitle} className={iconBtn}>
             <FileText className="w-5 h-5" />
           </button>
-          <button type="button" onClick={() => setShowEdit(true)} aria-label={t.editPersonTitle} className={iconBtn}>
-            <MoreVertical className="w-5 h-5" />
-          </button>
+          {(canManagePerson || canDeletePerson) && (
+            <button type="button" onClick={() => setShowEdit(true)} aria-label={t.editPersonTitle} className={iconBtn}>
+              <MoreVertical className="w-5 h-5" />
+            </button>
+          )}
         </div>
         {person.nameAliases.length > 0 && (
           <p className="px-3 mt-1 text-xs text-white/70 truncate">
@@ -237,7 +286,7 @@ export const PersonDetailScreen: React.FC<Props> = ({
             </div>
           ) : null}
 
-          {cur.netBalance !== 0 && (
+          {cur.netBalance !== 0 && canSettle && (
             <button type="button" onClick={() => setConfirmSettle(true)} className="mt-3 w-full min-h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-2 cursor-pointer">
               <CheckCheck className="w-5 h-5" aria-hidden="true" /> {t.settleAllBtn}
             </button>
@@ -263,6 +312,22 @@ export const PersonDetailScreen: React.FC<Props> = ({
           </button>
         </div>
 
+        {isCeo && deletedTxs.length > 0 && (
+          <div className="mb-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setShowDeleted((v) => !v)}
+              className={`min-h-9 px-3 rounded-full text-xs font-bold border cursor-pointer ${
+                showDeleted
+                  ? 'bg-rose-600 border-rose-600 text-white'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-rose-600'
+              }`}
+            >
+              {t.showDeletedToggle} ({deletedTxs.length})
+            </button>
+          </div>
+        )}
+
         {/* ---------- Ledger ---------- */}
         {view === 'cards' ? (
           <ul className="space-y-3">
@@ -272,29 +337,61 @@ export const PersonDetailScreen: React.FC<Props> = ({
                 tx={tx}
                 lang={lang}
                 colorMode={colorMode}
+                canEdit={canEditTx}
+                canDelete={canDeleteTx}
                 onShare={() => setShareTx(tx)}
                 onEdit={() => setEditTx(tx)}
                 onDelete={() => deleteTx(tx)}
                 onColor={(c) => setTxColor(tx, c)}
+                onShowHistory={() => setHistoryTxId(tx.id)}
               />
             ))}
+            {showDeleted &&
+              deletedTxs
+                .filter((d) => d.currency === currency)
+                .map((d) => (
+                  <li key={d.id} className="rounded-2xl border border-dashed border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/20 p-3.5 opacity-80">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold line-through text-rose-700 dark:text-rose-300">
+                          {getTxTypeLabel(d.type, lang)} · {formatMoney(d.amount, d.currency, lang)}
+                        </p>
+                        <p className="text-xs text-rose-600 dark:text-rose-400 mt-0.5">
+                          {t.deletedByLabel} {d.deletedByName || '—'}
+                        </p>
+                      </div>
+                      {onCloudRestoreTx && (
+                        <button
+                          type="button"
+                          onClick={() => onCloudRestoreTx(d.id)}
+                          className="min-h-10 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          {t.restoreBtn}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
             {visible.length === 0 && <p className="text-center text-sm text-slate-500 py-8">{t.noSearchMatch}</p>}
           </ul>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <LedgerTable rows={visible} lang={lang} onRowClick={(tx) => setEditTx(tx)} />
+            <LedgerTable rows={visible} lang={lang} onRowClick={(tx) => canEditTx && setEditTx(tx)} />
           </div>
         )}
       </main>
 
       {/* ---------- FAB ---------- */}
-      <button
-        type="button"
-        onClick={onAdd}
-        className="no-print fixed bottom-safe-fab end-5 z-30 min-h-14 px-5 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold shadow-xl flex items-center gap-2 cursor-pointer"
-      >
-        <Plus className="w-6 h-6" aria-hidden="true" /> {t.addTransactionBtn}
-      </button>
+      {canAddTx && (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="no-print fixed bottom-safe-fab end-5 z-30 min-h-14 px-5 rounded-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-bold shadow-xl flex items-center gap-2 cursor-pointer"
+        >
+          <Plus className="w-6 h-6" aria-hidden="true" /> {t.addTransactionBtn}
+        </button>
+      )}
 
       {/* ---------- Print area ---------- */}
       {printData && (
@@ -347,9 +444,33 @@ export const PersonDetailScreen: React.FC<Props> = ({
         </Sheet>
       )}
       {showEdit && (
-        <EditPersonSheet lang={lang} summary={summary} allSummaries={allSummaries} onClose={() => setShowEdit(false)} onDeleted={onBack} onMerged={onBack} />
+        <EditPersonSheet
+          lang={lang}
+          summary={summary}
+          allSummaries={allSummaries}
+          canDelete={canDeletePerson}
+          onCloudUpdate={onCloudUpdatePerson}
+          onCloudMerge={onCloudMergePerson}
+          onCloudDelete={onCloudDeletePerson}
+          onClose={() => setShowEdit(false)}
+          onDeleted={onBack}
+          onMerged={onBack}
+        />
       )}
-      {editTx && <EditTxSheet lang={lang} tx={editTx} onClose={() => setEditTx(null)} />}
+      {editTx && <EditTxSheet lang={lang} tx={editTx} onCloudUpdate={onCloudUpdateTx} onClose={() => setEditTx(null)} />}
+      {historyTxId && currentMember && (
+        <AuditLogSheet
+          lang={lang}
+          workspaceId={currentMember.workspaceId}
+          userId={currentMember.userId}
+          isCeo={isCeo}
+          logs={auditLogs}
+          members={[]}
+          filterEntityId={historyTxId}
+          onClose={() => setHistoryTxId(null)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };
@@ -365,11 +486,14 @@ const TxCard: React.FC<{
   tx: EnrichedTransaction;
   lang: LanguageCode;
   colorMode: ColorSemanticMode;
+  canEdit: boolean;
+  canDelete: boolean;
   onShare: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onColor: (c?: string) => void;
-}> = ({ tx, lang, colorMode, onShare, onEdit, onDelete, onColor }) => {
+  onShowHistory: () => void;
+}> = ({ tx, lang, colorMode, canEdit, canDelete, onShare, onEdit, onDelete, onColor, onShowHistory }) => {
   const t = UI_STRINGS[lang];
   const { dateStr, timeStr, weekday } = formatTxDateTime(tx.txDate, lang);
   const deltaSem = getBalanceSemantics(tx.signedDelta, colorMode);
@@ -413,11 +537,36 @@ const TxCard: React.FC<{
           <img src={tx.receiptImage} alt={t.receiptPhotoLabel} className="h-20 rounded-lg object-cover" />
         </a>
       )}
+      {(tx.createdByName || (tx.editCount && tx.editCount > 0)) && (
+        <div className="px-3.5 pb-2 flex flex-wrap items-center gap-2 text-[11px]">
+          {tx.createdByName && (
+            <span className="text-slate-400">
+              {t.createdByLabel} <strong className="text-slate-600 dark:text-slate-300">{tx.createdByName}</strong>
+            </span>
+          )}
+          {Boolean(tx.editCount && tx.editCount > 0) && (
+            <button
+              type="button"
+              onClick={onShowHistory}
+              className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <History className="w-3 h-3" aria-hidden="true" />
+              {t.editedByLabel} {tx.updatedByName || '—'} ({tx.editCount} {t.timesUnit})
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-end gap-0.5 px-1.5 pb-1.5 border-t border-slate-100 dark:border-slate-800">
         <button type="button" onClick={onShare} aria-label={t.shareSheetTitle} className={actBtn}><Share2 className="w-4 h-4" /></button>
-        <button type="button" onClick={() => setPalette((v) => !v)} aria-label={t.colorTagLabel} aria-expanded={palette} className={actBtn}><Palette className="w-4 h-4" /></button>
-        <button type="button" onClick={onEdit} aria-label={t.updateBtn} className={actBtn}><Pencil className="w-4 h-4" /></button>
-        <button type="button" onClick={onDelete} aria-label={t.deleteBtn} className={`${actBtn} hover:text-rose-600`}><Trash2 className="w-4 h-4" /></button>
+        {canEdit && (
+          <>
+            <button type="button" onClick={() => setPalette((v) => !v)} aria-label={t.colorTagLabel} aria-expanded={palette} className={actBtn}><Palette className="w-4 h-4" /></button>
+            <button type="button" onClick={onEdit} aria-label={t.updateBtn} className={actBtn}><Pencil className="w-4 h-4" /></button>
+          </>
+        )}
+        {canDelete && (
+          <button type="button" onClick={onDelete} aria-label={t.deleteBtn} className={`${actBtn} hover:text-rose-600`}><Trash2 className="w-4 h-4" /></button>
+        )}
       </div>
       {palette && (
         <div className="flex flex-wrap gap-2 p-3 pt-0">
@@ -469,7 +618,12 @@ const LedgerTable: React.FC<{
   );
 };
 
-const EditTxSheet: React.FC<{ lang: LanguageCode; tx: EnrichedTransaction; onClose: () => void }> = ({ lang, tx, onClose }) => {
+const EditTxSheet: React.FC<{
+  lang: LanguageCode;
+  tx: EnrichedTransaction;
+  onCloudUpdate?: (txId: string, patch: Partial<{ amount: number; note: string; type: TransactionType; txDate: string; colorTag: string | null }>) => Promise<void>;
+  onClose: () => void;
+}> = ({ lang, tx, onCloudUpdate, onClose }) => {
   const t = UI_STRINGS[lang];
   const [amount, setAmount] = useState(String(tx.amount));
   const [note, setNote] = useState(tx.note);
@@ -481,8 +635,13 @@ const EditTxSheet: React.FC<{ lang: LanguageCode; tx: EnrichedTransaction; onClo
   const save = async () => {
     const n = Number(amount.replace(/[^\d.]/g, ''));
     if (!(n > 0)) return;
-    await db.transactions.update(tx.id, { amount: n, note: note.trim(), type, txDate: new Date(date).toISOString() });
-    await db.persons.update(tx.personId, { updatedAt: Date.now() });
+    const iso = new Date(date).toISOString();
+    if (onCloudUpdate) {
+      await onCloudUpdate(tx.id, { amount: n, note: note.trim(), type, txDate: iso });
+    } else {
+      await db.transactions.update(tx.id, { amount: n, note: note.trim(), type, txDate: iso });
+      await db.persons.update(tx.personId, { updatedAt: Date.now() });
+    }
     onClose();
   };
 
@@ -514,10 +673,14 @@ const EditPersonSheet: React.FC<{
   lang: LanguageCode;
   summary: PersonWithSummary;
   allSummaries: PersonWithSummary[];
+  canDelete: boolean;
+  onCloudUpdate?: (personId: string, patch: Partial<{ displayName: string; nameAliases: string[]; phone1Normalized: string; phone2Normalized: string; creditLimitIQD: number | null; dueDate: string | null }>) => Promise<void>;
+  onCloudMerge?: (source: Person, target: Person) => Promise<void>;
+  onCloudDelete?: (personId: string) => Promise<void>;
   onClose: () => void;
   onDeleted: () => void;
   onMerged: () => void;
-}> = ({ lang, summary, allSummaries, onClose, onDeleted, onMerged }) => {
+}> = ({ lang, summary, allSummaries, canDelete, onCloudUpdate, onCloudMerge, onCloudDelete, onClose, onDeleted, onMerged }) => {
   const t = UI_STRINGS[lang];
   const p = summary.person;
   const [name, setName] = useState(p.displayName);
@@ -542,30 +705,48 @@ const EditPersonSheet: React.FC<{
     const aliases = new Set(p.nameAliases);
     if (name.trim() && name.trim() !== p.displayName) aliases.add(p.displayName);
     aliases.delete(name.trim());
-    await db.persons.update(p.id, {
-      displayName: name.trim() || p.displayName,
-      nameAliases: Array.from(aliases),
-      phone1Normalized: n1,
-      phone2Normalized: n2 !== n1 ? n2 : '',
-      creditLimitIQD: limitIQD ? Number(limitIQD.replace(/\D/g, '')) : undefined,
-      dueDate: due || undefined,
-      updatedAt: Date.now()
-    });
+    const nextLimit = limitIQD ? Number(limitIQD.replace(/\D/g, '')) : undefined;
+    if (onCloudUpdate) {
+      await onCloudUpdate(p.id, {
+        displayName: name.trim() || p.displayName,
+        nameAliases: Array.from(aliases),
+        phone1Normalized: n1,
+        phone2Normalized: n2 !== n1 ? n2 : '',
+        creditLimitIQD: nextLimit ?? null,
+        dueDate: due || null
+      });
+    } else {
+      await db.persons.update(p.id, {
+        displayName: name.trim() || p.displayName,
+        nameAliases: Array.from(aliases),
+        phone1Normalized: n1,
+        phone2Normalized: n2 !== n1 ? n2 : '',
+        creditLimitIQD: nextLimit,
+        dueDate: due || undefined,
+        updatedAt: Date.now()
+      });
+    }
     onClose();
   };
 
   const merge = async () => {
     if (!mergeTarget) return;
-    await mergePersonRecords(p.id, mergeTarget);
+    const targetObj = allSummaries.find((s) => s.person.id === mergeTarget)?.person;
+    if (onCloudMerge && targetObj) await onCloudMerge(p, targetObj);
+    else await mergePersonRecords(p.id, mergeTarget);
     onMerged();
   };
 
   const remove = async () => {
     if (!window.confirm(t.deletePersonConfirm)) return;
-    await db.transaction('rw', db.persons, db.transactions, async () => {
-      await db.transactions.where('personId').equals(p.id).delete();
-      await db.persons.delete(p.id);
-    });
+    if (onCloudDelete) {
+      await onCloudDelete(p.id);
+    } else {
+      await db.transaction('rw', db.persons, db.transactions, async () => {
+        await db.transactions.where('personId').equals(p.id).delete();
+        await db.persons.delete(p.id);
+      });
+    }
     onDeleted();
   };
 
@@ -603,9 +784,11 @@ const EditPersonSheet: React.FC<{
           <button type="button" disabled={!mergeTarget} onClick={merge} className="mt-2 w-full min-h-11 rounded-xl bg-amber-500 disabled:opacity-40 text-white font-bold cursor-pointer">{t.mergeWithAnotherPerson}</button>
         </div>
 
-        <button type="button" onClick={remove} className="w-full min-h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold flex items-center justify-center gap-2 cursor-pointer">
-          <Trash2 className="w-4 h-4" aria-hidden="true" /> {t.deleteBtn}
-        </button>
+        {canDelete && (
+          <button type="button" onClick={remove} className="w-full min-h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold flex items-center justify-center gap-2 cursor-pointer">
+            <Trash2 className="w-4 h-4" aria-hidden="true" /> {t.deleteBtn}
+          </button>
+        )}
       </div>
     </Sheet>
   );

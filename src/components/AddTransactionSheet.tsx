@@ -19,7 +19,7 @@ import type {
 } from '../types';
 import { TRANSACTION_PALETTE } from '../types';
 import { UI_STRINGS } from '../i18n/translations';
-import { recordTransactionEntry } from '../db/database';
+import { recordTransactionEntry, type AddEntryInput } from '../db/database';
 import {
   findPersonByPhone,
   formatPhoneDisplay,
@@ -40,6 +40,8 @@ interface Props {
   /** Preselect a person (when opened from the Person Detail screen) */
   presetPersonId?: string;
   presetType?: TransactionType;
+  canAddNewPerson?: boolean;
+  onRecordEntry?: (input: AddEntryInput) => Promise<{ personId: string; matchedExistingByPhone: boolean }>;
   onClose: () => void;
   onSaved: (personId: string, matchedExisting: boolean) => void;
 }
@@ -64,6 +66,8 @@ export const AddTransactionSheet: React.FC<Props> = ({
   defaultCurrency,
   presetPersonId,
   presetType,
+  canAddNewPerson = true,
+  onRecordEntry,
   onClose,
   onSaved
 }) => {
@@ -198,7 +202,7 @@ export const AddTransactionSheet: React.FC<Props> = ({
 
     setSaving(true);
     try {
-      const res = await recordTransactionEntry({
+      const payload: AddEntryInput = {
         existingPersonId,
         newPerson: existingPersonId
           ? undefined
@@ -221,8 +225,14 @@ export const AddTransactionSheet: React.FC<Props> = ({
         note,
         colorTag,
         receiptImage: receipt
-      });
-      onSaved(res.person.id, res.matchedExistingByPhone);
+      };
+      if (onRecordEntry) {
+        const res = await onRecordEntry(payload);
+        onSaved(res.personId, res.matchedExistingByPhone);
+      } else {
+        const res = await recordTransactionEntry(payload);
+        onSaved(res.person.id, res.matchedExistingByPhone);
+      }
     } catch (e) {
       setError(String((e as Error).message || e));
       setSaving(false);
@@ -276,7 +286,7 @@ export const AddTransactionSheet: React.FC<Props> = ({
         }
       >
         {/* ---------- Tabs ---------- */}
-        {!presetPersonId && (
+        {!presetPersonId && canAddNewPerson && (
           <div role="tablist" className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 mb-4">
             {(
               [
