@@ -114,6 +114,14 @@ export const CloudAuthSheet: React.FC<Props> = ({
     try {
       if (authTab === 'signup') {
         await signUpWithPhone({ displayName: name, rawPhone: phone, password });
+        if (initialInviteCode) {
+          await requestJoinByInvite({
+            inviteCode: initialInviteCode,
+            employeeName: name,
+            employeePhone: phone
+          });
+          onToast(t.pendingApprovalTitle);
+        }
       } else {
         await signInWithPhone(phone, password);
       }

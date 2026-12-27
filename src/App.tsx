@@ -146,11 +146,11 @@ export default function App() {
     setCurrencyView(settings.primaryCurrency);
   }, [settings.primaryCurrency]);
 
-  const activeCfg = getCloudConfig();
+  const [activeWsId, setActiveWsId] = useState<string | undefined>(() => getCloudConfig()?.activeWorkspaceId);
   const activeMember = useMemo(() => {
-    if (!cloudUser || !activeCfg?.activeWorkspaceId) return null;
-    return memberships.find((m) => m.workspaceId === activeCfg.activeWorkspaceId) || null;
-  }, [cloudUser, activeCfg?.activeWorkspaceId, memberships]);
+    if (!cloudUser || !activeWsId) return null;
+    return memberships.find((m) => m.workspaceId === activeWsId) || null;
+  }, [cloudUser, activeWsId, memberships]);
 
   const isCloudMode = Boolean(cloudUser && activeMember);
   const isCeo = activeMember?.role === 'CEO' && activeMember.status === 'ACTIVE';
@@ -160,20 +160,24 @@ export default function App() {
     if (!cfg) {
       setCloudUser(null);
       setMemberships([]);
+      setActiveWsId(undefined);
       return;
     }
     const u = await getCurrentUser();
     setCloudUser(u);
     if (!u) {
       setMemberships([]);
+      setActiveWsId(undefined);
       return;
     }
     const ms = await listMyMemberships();
     setMemberships(ms);
-    // Auto-select first workspace if none selected yet
-    if (!cfg.activeWorkspaceId && ms.length > 0) {
-      setActiveWorkspaceId(ms[0].workspaceId);
+    let nextWsId = cfg.activeWorkspaceId;
+    if (!nextWsId && ms.length > 0) {
+      nextWsId = ms[0].workspaceId;
+      setActiveWorkspaceId(nextWsId);
     }
+    setActiveWsId(nextWsId);
   };
 
   const refreshCloudWorkspaceData = async () => {
@@ -205,10 +209,27 @@ export default function App() {
 
   useEffect(() => {
     if (!activeMember || activeMember.status !== 'ACTIVE') return;
-    refreshCloudWorkspaceData().catch(() => {});
-    return subscribeWorkspaceRealtime(activeMember.workspaceId, () => {
+    const syncNow = () => {
       refreshCloudWorkspaceData().catch(() => {});
-    });
+    };
+    syncNow();
+    const unsub = subscribeWorkspaceRealtime(activeMember.workspaceId, syncNow);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncNow();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', syncNow);
+    window.addEventListener('online', syncNow);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') syncNow();
+    }, 20000);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', syncNow);
+      window.removeEventListener('online', syncNow);
+      window.clearInterval(timer);
+    };
   }, [activeMember?.workspaceId, activeMember?.status, activeMember?.role]);
 
   const effectivePersons = isCloudMode ? cloudPersons : persons;
@@ -459,7 +480,10 @@ export default function App() {
                 {isCeo && (
                   <button
                     type="button"
-                    onClick={() => setShowTeam(true)}
+                    onClick={() => {
+                      refreshCloudWorkspaceData().catch(() => {});
+                      setShowTeam(true);
+                    }}
                     aria-label={t.teamPermissionsTitle}
                     className="relative min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
                   >
@@ -474,7 +498,10 @@ export default function App() {
                 {isCloudMode && canMember(activeMember, 'canViewAuditLog') && (
                   <button
                     type="button"
-                    onClick={() => setShowAuditLog(true)}
+                    onClick={() => {
+                      refreshCloudWorkspaceData().catch(() => {});
+                      setShowAuditLog(true);
+                    }}
                     aria-label={t.auditLogTitle}
                     className="min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
                   >
@@ -548,6 +575,25 @@ export default function App() {
                 );
               })}
             </div>
+
+            {isCeo && pendingStaffCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  refreshCloudWorkspaceData().catch(() => {});
+                  setShowTeam(true);
+                }}
+                className="mt-3 w-full rounded-2xl bg-amber-100 dark:bg-amber-950/60 border-2 border-amber-400 dark:border-amber-700 p-3.5 flex items-center justify-between gap-2 text-sm font-extrabold text-amber-900 dark:text-amber-200 cursor-pointer text-start shadow-sm"
+              >
+                <span className="flex items-center gap-2">
+                  <Users className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  {t.pendingRequestsSection} ({pendingStaffCount})
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-xs shrink-0">
+                  {t.approveBtn}
+                </span>
+              </button>
+            )}
 
             {showIosHint && (
               <div className="mt-3 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 p-3 flex gap-3">
@@ -682,11 +728,18 @@ export default function App() {
           lang={lang}
           settings={settings}
           isCloudMode={isCloudMode}
+          isCeo={isCeo}
+          pendingStaffCount={pendingStaffCount}
           workspaceName={activeMember?.workspace?.name}
           canExport={canMember(activeMember, 'canExportBackup')}
           onOpenCloud={() => {
             setShowSettings(false);
             setShowCloudAuth(true);
+          }}
+          onOpenTeam={() => {
+            setShowSettings(false);
+            refreshCloudWorkspaceData().catch(() => {});
+            setShowTeam(true);
           }}
           onClose={() => setShowSettings(false)}
           onToast={showToast}
@@ -813,12 +866,15 @@ const SettingsSheet: React.FC<{
   lang: LanguageCode;
   settings: AppSettings;
   isCloudMode: boolean;
+  isCeo: boolean;
+  pendingStaffCount: number;
   workspaceName?: string;
   canExport: boolean;
   onOpenCloud: () => void;
+  onOpenTeam: () => void;
   onClose: () => void;
   onToast: (m: string) => void;
-}> = ({ lang, settings, isCloudMode, workspaceName, canExport, onOpenCloud, onClose, onToast }) => {
+}> = ({ lang, settings, isCloudMode, isCeo, pendingStaffCount, workspaceName, canExport, onOpenCloud, onOpenTeam, onClose, onToast }) => {
   const t = UI_STRINGS[lang];
   const fileRef = useRef<HTMLInputElement>(null);
   const [pinDraft, setPinDraft] = useState('');
@@ -871,6 +927,21 @@ const SettingsSheet: React.FC<{
         >
           {t.cloudServerTitle}
         </button>
+        {isCeo && (
+          <button
+            type="button"
+            onClick={onOpenTeam}
+            className="mt-2 w-full min-h-11 rounded-xl bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Users className="w-4 h-4" aria-hidden="true" />
+            <span>{t.teamPermissionsTitle}</span>
+            {pendingStaffCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-900 text-xs font-extrabold tabular-nums">
+                {pendingStaffCount}
+              </span>
+            )}
+          </button>
+        )}
       </section>
 
       {canExport && (

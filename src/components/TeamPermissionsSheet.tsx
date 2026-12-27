@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -7,7 +7,8 @@ import {
   UserPlus,
   X,
   Ban,
-  RotateCcw
+  RotateCcw,
+  RefreshCw
 } from 'lucide-react';
 import type {
   LanguageCode,
@@ -52,6 +53,10 @@ export const TeamPermissionsSheet: React.FC<Props> = ({
   const [targetPhone, setTargetPhone] = useState('');
   const [presetRole, setPresetRole] = useState<Exclude<MemberRole, 'CEO'>>('ACCOUNTANT');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    onRefresh().catch(() => {});
+  }, []);
 
   const pending = members.filter((m) => m.status === 'PENDING');
   const activeOrSuspended = members.filter((m) => m.status === 'ACTIVE' || m.status === 'SUSPENDED');
@@ -154,6 +159,28 @@ export const TeamPermissionsSheet: React.FC<Props> = ({
   return (
     <Sheet title={t.teamPermissionsTitle} onClose={onClose} closeLabel={t.cancelBtn}>
       {/* 1. Pending Requests for CEO Approval */}
+      <div className="flex items-center justify-between mb-3">
+        <span className="text-xs font-bold text-slate-500">
+          {pending.length > 0 ? `${t.pendingRequestsSection} (${pending.length})` : t.activeStaffSection}
+        </span>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onRefresh();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          aria-label="Refresh"
+          className="min-h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {lang === 'ckb' ? 'نوێکردنەوە' : 'Refresh'}
+        </button>
+      </div>
       {pending.length > 0 && (
         <section className="mb-5">
           <p className="text-xs font-bold text-amber-700 dark:text-amber-300 mb-2">
