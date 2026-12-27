@@ -197,7 +197,7 @@ export const AuditLogSheet: React.FC<Props> = ({
             value={actorFilter}
             onChange={(e) => setActorFilter(e.target.value)}
             aria-label={t.allActorsFilter}
-            className="h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-2.5 text-xs font-bold"
+            className="h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-2.5 text-base font-bold"
           >
             <option value="ALL">{t.allActorsFilter}</option>
             {members.map((m) => (
@@ -210,7 +210,7 @@ export const AuditLogSheet: React.FC<Props> = ({
             value={actionFilter}
             onChange={(e) => setActionFilter(e.target.value)}
             aria-label="Filter action"
-            className="h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-2.5 text-xs font-bold"
+            className="h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-2.5 text-base font-bold"
           >
             <option value="ALL">{t.filterAll}</option>
             <option value="CREATE">{t.permAddTx}</option>

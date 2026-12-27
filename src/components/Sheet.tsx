@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 interface SheetProps {
@@ -8,17 +8,67 @@ interface SheetProps {
   footer?: React.ReactNode;
   closeLabel?: string;
   z?: string;
+  fullScreen?: boolean;
 }
 
-/** iOS-style bottom sheet with safe-area padding, Escape-to-close and scroll-contained body. */
+interface ViewportMetrics {
+  height: number;
+  offsetTop: number;
+  keyboardOpen: boolean;
+}
+
+function useVisualViewport(): ViewportMetrics | null {
+  const [metrics, setMetrics] = useState<ViewportMetrics | null>(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return null;
+    const vv = window.visualViewport;
+    return {
+      height: vv.height,
+      offsetTop: vv.offsetTop,
+      keyboardOpen: window.innerHeight - vv.height > 120
+    };
+  });
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const update = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      setMetrics({
+        height: vv.height,
+        offsetTop: vv.offsetTop,
+        keyboardOpen
+      });
+      if (!keyboardOpen && window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    update();
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, []);
+
+  return metrics;
+}
+
+/** iOS-style bottom sheet with visualViewport keyboard handling, safe-area padding & Escape-to-close. */
 export const Sheet: React.FC<SheetProps> = ({
   title,
   onClose,
   children,
   footer,
   closeLabel = 'Close',
-  z = 'z-50'
+  z = 'z-50',
+  fullScreen = false
 }) => {
+  const vp = useVisualViewport();
+  const bodyRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -30,22 +80,49 @@ export const Sheet: React.FC<SheetProps> = ({
     };
   }, [onClose]);
 
+  const keyboardOpen = vp?.keyboardOpen ?? false;
+  const overlayStyle: React.CSSProperties | undefined = vp
+    ? { top: `${vp.offsetTop}px`, height: `${vp.height}px`, bottom: 'auto' }
+    : undefined;
+
+  const handleFocusCapture = (e: React.FocusEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT'
+    ) {
+      setTimeout(() => {
+        target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }, 120);
+    }
+  };
+
   return (
     <div
-      className={`fixed inset-0 ${z} flex items-end justify-center bg-slate-950/55`}
+      className={`fixed inset-x-0 top-0 bottom-0 ${z} flex items-end justify-center bg-slate-950/55`}
+      style={overlayStyle}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
       <div
-        className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl bg-white dark:bg-slate-900 shadow-2xl border-t border-slate-200 dark:border-slate-800 animate-[sheetUp_220ms_ease-out]"
+        className={`w-full max-w-lg flex flex-col bg-white dark:bg-slate-900 shadow-2xl border-t border-slate-200 dark:border-slate-800 animate-[sheetUp_220ms_ease-out] ${
+          fullScreen
+            ? 'h-full max-h-full rounded-none pt-safe'
+            : keyboardOpen
+            ? 'max-h-[calc(100%-8px)] rounded-t-2xl'
+            : 'max-h-[92%] rounded-t-3xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex justify-center pt-2">
-          <span className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
-        </div>
-        <div className="flex items-center justify-between px-4 pt-1 pb-2">
+        {!fullScreen && (
+          <div className="flex justify-center pt-2 shrink-0">
+            <span className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+          </div>
+        )}
+        <div className="flex items-center justify-between px-4 pt-1 pb-2 shrink-0 border-b border-slate-100/80 dark:border-slate-800/80">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">{title}</h2>
           <button
             type="button"
@@ -56,13 +133,23 @@ export const Sheet: React.FC<SheetProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">{children}</div>
+        <div
+          ref={bodyRef}
+          onFocusCapture={handleFocusCapture}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-6"
+        >
+          {children}
+        </div>
         {footer && (
-          <div className="px-4 pt-3 pb-safe border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <div
+            className={`px-4 pt-3 shrink-0 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 ${
+              keyboardOpen ? 'pb-3' : 'pb-safe'
+            }`}
+          >
             {footer}
           </div>
         )}
-        {!footer && <div className="pb-safe" />}
+        {!footer && !keyboardOpen && <div className="pb-safe shrink-0" />}
       </div>
     </div>
   );

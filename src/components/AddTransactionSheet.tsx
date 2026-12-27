@@ -266,6 +266,7 @@ export const AddTransactionSheet: React.FC<Props> = ({
         title={t.addModalTitle}
         onClose={onClose}
         closeLabel={t.cancelBtn}
+        fullScreen
         footer={
           <div>
             {error && (

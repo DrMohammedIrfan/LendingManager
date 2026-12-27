@@ -149,7 +149,7 @@ export const TeamPermissionsSheet: React.FC<Props> = ({
   };
 
   const inputCls =
-    'w-full min-h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white outline-none';
+    'w-full min-h-11 rounded-xl bg-slate-100 dark:bg-slate-800 px-3 text-base text-slate-900 dark:text-white outline-none';
 
   return (
     <Sheet title={t.teamPermissionsTitle} onClose={onClose} closeLabel={t.cancelBtn}>

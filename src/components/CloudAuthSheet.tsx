@@ -10,7 +10,9 @@ import {
   Clock,
   ShieldAlert,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
 import type { CurrencyCode, LanguageCode, WorkspaceMember } from '../types';
@@ -69,6 +71,7 @@ export const CloudAuthSheet: React.FC<Props> = ({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   const [wsAction, setWsAction] = useState<'create' | 'join'>(initialInviteCode ? 'join' : 'create');
   const [companyName, setCompanyName] = useState('');
@@ -188,10 +191,10 @@ export const CloudAuthSheet: React.FC<Props> = ({
   };
 
   const inputCls =
-    'w-full min-h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-blue-500 outline-none px-3.5 text-sm text-slate-900 dark:text-white';
+    'w-full min-h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-blue-500 outline-none px-3.5 text-base text-slate-900 dark:text-white';
 
   return (
-    <Sheet title={t.cloudServerTitle} onClose={onClose} closeLabel={t.cancelBtn}>
+    <Sheet title={t.cloudServerTitle} onClose={onClose} closeLabel={t.cancelBtn} fullScreen>
       {error && (
         <div role="alert" className="mb-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 text-sm font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -280,6 +283,9 @@ export const CloudAuthSheet: React.FC<Props> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t.namePlaceholder}
+                autoComplete="name"
+                autoCorrect="off"
+                enterKeyHint="next"
                 className={`${inputCls} mt-1`}
               />
             </label>
@@ -288,12 +294,17 @@ export const CloudAuthSheet: React.FC<Props> = ({
           <label className="block">
             <span className="text-xs font-bold text-slate-600 dark:text-slate-400">{t.phone1Label}</span>
             <div dir="ltr" className="flex gap-2 mt-1">
-              <span className="min-h-12 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center font-bold text-slate-700 dark:text-slate-200 shrink-0 tabular-nums">
+              <span className="min-h-12 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center font-bold text-base text-slate-700 dark:text-slate-200 shrink-0 tabular-nums">
                 +964
               </span>
               <input
                 dir="ltr"
+                type="tel"
                 inputMode="tel"
+                autoComplete="tel"
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="next"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder={t.phonePlaceholder}
@@ -304,23 +315,39 @@ export const CloudAuthSheet: React.FC<Props> = ({
 
           <label className="block">
             <span className="text-xs font-bold text-slate-600 dark:text-slate-400">{t.passwordLabel}</span>
-            <input
-              type="password"
-              dir="ltr"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••"
-              className={`${inputCls} mt-1`}
-            />
+            <div dir="ltr" className="relative mt-1">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                dir="ltr"
+                autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="done"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••"
+                className={`${inputCls} pe-12`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute inset-y-0 end-0 min-w-12 flex items-center justify-center text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            </div>
           </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full min-h-12 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold cursor-pointer"
-          >
-            {authTab === 'signin' ? t.signInBtn : t.signUpBtn}
-          </button>
+          <div className="pt-2 pb-4">
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full min-h-13 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-base cursor-pointer shadow-md"
+            >
+              {authTab === 'signin' ? t.signInBtn : t.signUpBtn}
+            </button>
+          </div>
 
           {!hasEnvServer && (
             <button
