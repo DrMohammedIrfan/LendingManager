@@ -744,3 +744,30 @@ create policy "push_manage_own"
 
 -- Enable Realtime on core shared tables
 alter publication supabase_realtime add table public.persons, public.transactions, public.workspace_members, public.audit_logs;
+
+-- ============================================================================
+-- LEAST-PRIVILEGE GRANTS FOR AUTHENTICATED & SERVICE_ROLE
+-- ============================================================================
+
+grant usage on schema public to authenticated, service_role;
+
+grant select, insert, update on public.profiles to authenticated;
+grant select, update on public.workspaces to authenticated;
+grant select on public.workspace_members to authenticated;
+grant select, insert, update on public.workspace_invites to authenticated;
+grant select, insert, update, delete on public.persons to authenticated;
+grant select, insert, update on public.transactions to authenticated;
+grant select, insert, update, delete on public.message_templates to authenticated;
+grant select on public.audit_logs to authenticated;
+grant select, insert, update, delete on public.push_subscriptions to authenticated;
+
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to authenticated, service_role;
+
+grant execute on function public.create_company_workspace(text, text, text, text) to authenticated;
+grant execute on function public.request_join_workspace_by_invite(text, text, text) to authenticated;
+grant execute on function public.ceo_update_member(uuid, jsonb) to authenticated;
+grant execute on function public.is_active_member(uuid) to authenticated;
+grant execute on function public.is_workspace_ceo(uuid) to authenticated;
+grant execute on function public.member_has_perm(uuid, text) to authenticated;
+
